@@ -10,17 +10,27 @@
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:center;background:var(--bg);color:var(--txt);margin:0;padding:20px}
 .container{max-width:480px;margin:0 auto;background:var(--card);padding:20px;border-radius:16px;box-shadow:0 10px 25px rgba(0,0,0,.3)}
 h2{margin:0 0 5px;font-size:22px}
+h3{margin:0 0 12px;font-size:18px}
 p{color:#94a3b8;font-size:14px;margin:0 0 16px}
+.tabs{display:flex;gap:6px;margin-bottom:14px}
+.tab{flex:1;padding:10px;border:none;border-radius:10px;background:#334155;color:#cbd5e1;font-size:15px;font-weight:bold;cursor:pointer}
+.tab.active{background:var(--accent);color:#fff}
+.pane.hidden{display:none}
 .box{background:#0f172a;padding:10px;border-radius:8px;margin-bottom:12px;text-align:left;font-size:13px}
 .box input{width:100%;box-sizing:border-box;margin-top:6px;padding:9px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#fff;font-size:16px}
+.box label{display:block;margin-top:10px;color:#cbd5e1}
+.box label:first-child{margin-top:0}
 .state{color:#94a3b8;font-size:12px;margin-top:6px}
-.video-container{width:100%;border-radius:12px;overflow:hidden;background:#000;border:2px solid #334155}
+.video-container{width:100%;border-radius:12px;overflow:hidden;background:#000;border:2px solid #334155;margin-bottom:12px}
+.video-container.mini{height:110px}
+.video-container.mini video{height:100%;object-fit:cover}
 video,canvas{width:100%;height:auto;display:block}
 .controls{margin-top:15px;display:flex;flex-direction:column;gap:10px}
 .main-btn{padding:14px;font-size:16px;font-weight:bold;color:#fff;border:none;border-radius:10px;cursor:pointer}
 .btn-primary{background:var(--accent)}.btn-success{background:var(--ok)}.btn-danger{background:var(--bad)}.btn-grey{background:#475569}
-.lang-group{margin-bottom:15px;display:flex;justify-content:center;gap:5px}
-.lang-btn{background:#334155;font-size:12px;padding:6px 10px;border-radius:6px;color:#fff;border:none}
+.lang-group{display:flex;gap:6px;margin-top:6px}
+.lang-btn{flex:1;background:#334155;font-size:13px;padding:8px 6px;border-radius:8px;color:#fff;border:none}
+.lang-btn.active{background:var(--accent)}
 .thumbnails{display:flex;gap:8px;overflow-x:auto;padding:5px 0}
 .thumbnail{width:50px;height:50px;border-radius:6px;object-fit:cover;border:2px solid var(--ok);flex-shrink:0}
 #status{margin-top:15px;font-weight:bold;color:#fbbf24;font-size:14px;padding:10px;background:#0f172a;border-radius:8px}
@@ -28,40 +38,67 @@ video,canvas{width:100%;height:auto;display:block}
 </head>
 <body>
 <div class="container">
-  <div class="lang-group">
-    <button class="lang-btn" onclick="setLang('zh')">🇹🇼 繁體</button>
-    <button class="lang-btn" onclick="setLang('vi')">🇻🇳 Tiếng Việt</button>
-    <button class="lang-btn" onclick="setLang('en')">🇬🇧 English</button>
-  </div>
-  <h2 id="heading"></h2>
-  <p id="instruction"></p>
 
-  <div class="box">
-    <label id="lblKey"></label>
-    <input type="password" id="roomKey" autocomplete="off">
-    <label id="lblHook" style="display:block;margin-top:8px"></label>
-    <input type="password" id="webhook" autocomplete="off" placeholder="https://discord.com/api/webhooks/...">
-    <button class="main-btn btn-grey" id="btnSave" onclick="saveSettings()" style="width:100%;margin-top:10px;padding:10px;font-size:14px"></button>
-    <div class="state" id="espState"></div>
-    <div class="state" id="aiState"></div>
-    <div class="state" id="camState"></div>
+  <!-- Thanh chuyển giữa 2 phần -->
+  <div class="tabs">
+    <button class="tab active" id="tabBtnMain" onclick="showTab('main')"></button>
+    <button class="tab" id="tabBtnSettings" onclick="showTab('settings')"></button>
   </div>
 
-  <div class="video-container"><video id="webcam" autoplay playsinline muted></video></div>
+  <!-- Camera luôn chạy ở cả 2 phần (khi ở Cài đặt thì thu nhỏ lại) -->
+  <div class="video-container" id="videoBox"><video id="webcam" autoplay playsinline muted></video></div>
   <canvas id="canvas" style="display:none"></canvas>
   <canvas id="thumbCanvas" width="120" height="120" style="display:none"></canvas>
 
-  <div class="box" style="margin-top:12px">
-    <div id="samplesLabel" style="color:#94a3b8"></div>
-    <div class="thumbnails" id="thumbs"></div>
+  <!-- ============ PHẦN 1: GIAO DIỆN CHÍNH ============ -->
+  <div class="pane" id="paneMain">
+    <h2 id="heading"></h2>
+    <p id="instruction"></p>
+
+    <div class="box">
+      <div class="state" id="espState" style="margin-top:0"></div>
+      <div class="state" id="aiState"></div>
+      <div class="state" id="camState"></div>
+    </div>
+
+    <div class="box">
+      <div id="samplesLabel" style="color:#94a3b8"></div>
+      <div class="thumbnails" id="thumbs"></div>
+    </div>
+
+    <div class="controls">
+      <button id="btnFlip" class="main-btn btn-grey" onclick="flipCamera()"></button>
+      <button id="btnCapture" class="main-btn btn-primary" onclick="captureOwnerSample()"></button>
+      <button id="btnArm" class="main-btn btn-success" onclick="toggleSystem()" style="display:none"></button>
+    </div>
+    <div id="status"></div>
   </div>
 
-  <div class="controls">
-    <button id="btnFlip" class="main-btn btn-grey" onclick="flipCamera()"></button>
-    <button id="btnCapture" class="main-btn btn-primary" onclick="captureOwnerSample()"></button>
-    <button id="btnArm" class="main-btn btn-success" onclick="toggleSystem()" style="display:none"></button>
+  <!-- ============ PHẦN 2: CÀI ĐẶT ============ -->
+  <div class="pane hidden" id="paneSettings">
+    <h3 id="settingsTitle"></h3>
+
+    <div class="box">
+      <label id="lblLang"></label>
+      <div class="lang-group">
+        <button class="lang-btn" id="langZh" onclick="setLang('zh')">🇹🇼 繁體</button>
+        <button class="lang-btn" id="langVi" onclick="setLang('vi')">🇻🇳 Tiếng Việt</button>
+        <button class="lang-btn" id="langEn" onclick="setLang('en')">🇬🇧 English</button>
+      </div>
+    </div>
+
+    <div class="box">
+      <label id="lblKey"></label>
+      <input type="password" id="roomKey" autocomplete="off">
+      <label id="lblHook"></label>
+      <input type="password" id="webhook" autocomplete="off" placeholder="https://discord.com/api/webhooks/...">
+      <label id="lblAi"></label>
+      <input type="password" id="aiKey" autocomplete="off" placeholder="AQ.… / AIza…">
+      <button class="main-btn btn-primary" id="btnSave" onclick="saveSettings()" style="width:100%;margin-top:14px;padding:12px;font-size:15px"></button>
+      <div class="state" id="espState2"></div>
+    </div>
   </div>
-  <div id="status"></div>
+
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.3.4/dist/mqtt.min.js"></script>
@@ -69,6 +106,7 @@ video,canvas{width:100%;height:auto;display:block}
 <script>
 const MQTT_URL = "wss://broker.hivemq.com:8884/mqtt";
 const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/";
+const AI_MODEL = "gemini-3.5-flash-lite"; // mô hình AI mô tả ảnh (gói miễn phí của Google Gemini)
 const FACE_THRESHOLD = 0.55;  // nhỏ hơn = khắt khe hơn (0.45 ~ 0.6). Hay báo nhầm chủ -> tăng lên
 const GRACE_MS = 45000;       // sau khi thấy mặt chủ nhân, bỏ qua cảnh báo trong 45 giây
 
@@ -83,31 +121,60 @@ let isArmed = false, espArmed = false, espOnline = false;
 let lastSentTime = 0, watchInterval = null, currentLang = 'vi';
 let facing = 'user', stream = null, wakeLock = null;
 let client = null, T = {};
-let roomKey = '', webhook = '';
+let roomKey = '', webhook = '', aiKey = '';
 let modelsReady = false, scanning = false, ownerLastSeen = 0, aiMsg = 'loading';
 
-try { roomKey = localStorage.getItem('roomKey') || ''; webhook = localStorage.getItem('webhook') || ''; } catch (e) {}
+try {
+  roomKey = localStorage.getItem('roomKey') || '';
+  webhook = localStorage.getItem('webhook') || '';
+  aiKey = localStorage.getItem('aiKey') || '';
+} catch (e) {}
 document.getElementById('roomKey').value = roomKey;
 document.getElementById('webhook').value = webhook;
+document.getElementById('aiKey').value = aiKey;
 
 const L = {
-  zh: { heading:"🛡️ 智能防盜監控中心", step1:"步驟 1：請拍攝主人臉部照片（正面、左側、右側各一張）。", step2:"步驟 2：已有樣本，可啟動警戒。", armedDesc:"🚨 警戒中！偵測到陌生人或 ESP32 震動將拍照發送至 Discord。", btnCapture:"📸 拍攝並新增主人臉部", btnArmOn:"🚨 啟動警戒模式", btnArmOff:"🛑 關閉警戒模式", samples:"已保存的主人臉部樣本", ready:"相機就緒，請先拍攝至少 1 張主人臉部！", captured:"✅ 已新增主人臉部樣本！", noFace:"❌ 沒有偵測到臉部，請正對鏡頭再試一次", needSample:"請先拍攝至少 1 張主人臉部！", needHook:"請先填入 Discord Webhook！", stranger:"🚨 發現陌生人！正在發送...", motion:"🚨 偵測到異常！正在發送...", ownerMoving:"✅ 主人剛剛出現，已忽略", sent:"🚨 照片已發送至 Discord！", netErr:"❌ 網絡錯誤: ", online:"ESP32：在線", offline:"ESP32：離線 / 未連線", on:"（警戒中）", off:"（已解除）", key:"房間代碼（需與 ESP32 相同）", hook:"Discord Webhook", save:"儲存並連線", flip:"🔄 切換前後鏡頭", ai_loading:"AI：載入臉部模型中...", ai_ready:"AI：臉部辨識已就緒", ai_fail:"AI：模型載入失敗，請檢查網路", camOn:"相機守衛：運作中（由 iPhone 比對臉部）", camOff:"相機守衛：未啟用（ESP32 將直接通知）" },
-  vi: { heading:"🛡️ Trạm Chống Trộm Thông Minh", step1:"Bước 1: Chụp mặt chủ nhân (nên chụp chính diện, nghiêng trái, nghiêng phải mỗi góc 1 ảnh).", step2:"Bước 2: Đã có ảnh mẫu, có thể bật chế độ chống trộm.", armedDesc:"🚨 ĐANG CANH GÁC! Người lạ hoặc rung lắc từ ESP32 sẽ chụp ảnh gửi Discord.", btnCapture:"📸 Chụp & Thêm Khuôn Mặt Chủ Nhân", btnArmOn:"🚨 Bật Chế Độ Chống Trộm", btnArmOff:"🛑 Tắt Chế Độ Chống Trộm", samples:"Mẫu khuôn mặt chủ nhân đã lưu", ready:"Camera sẵn sàng, hãy chụp ít nhất 1 mẫu khuôn mặt chủ nhân!", captured:"✅ Đã thêm 1 mẫu khuôn mặt!", noFace:"❌ Không thấy khuôn mặt, hãy nhìn thẳng vào camera rồi thử lại", needSample:"Hãy chụp ít nhất 1 mẫu khuôn mặt trước!", needHook:"Hãy nhập Discord Webhook trước!", stranger:"🚨 PHÁT HIỆN NGƯỜI LẠ! Đang gửi cảnh báo...", motion:"🚨 PHÁT HIỆN BẤT THƯỜNG! Đang gửi ảnh...", ownerMoving:"✅ Vừa thấy chủ nhân, bỏ qua cảnh báo", sent:"🚨 Đã gửi ảnh về Discord!", netErr:"❌ Lỗi mạng: ", online:"ESP32: Đang online", offline:"ESP32: Offline / chưa kết nối", on:"(ĐANG BẬT)", off:"(ĐÃ TẮT)", key:"Mã phòng (phải giống trong code ESP32)", hook:"Discord Webhook", save:"Lưu & kết nối", flip:"🔄 Đổi camera trước/sau", ai_loading:"AI: Đang tải mô hình nhận diện khuôn mặt...", ai_ready:"AI: Nhận diện khuôn mặt đã sẵn sàng", ai_fail:"AI: Tải mô hình thất bại, kiểm tra mạng", camOn:"Camera canh gác: ĐANG HOẠT ĐỘNG (iPhone đối chiếu khuôn mặt)", camOff:"Camera canh gác: chưa hoạt động (ESP32 sẽ báo trực tiếp)" },
-  en: { heading:"🛡️ Smart Anti-Theft Center", step1:"Step 1: Capture the owner's face (front, left and right, one photo each).", step2:"Step 2: Samples ready, you can arm the system.", armedDesc:"🚨 ARMED! Strangers or ESP32 motion will send a photo to Discord.", btnCapture:"📸 Capture Owner Face", btnArmOn:"🚨 Arm System", btnArmOff:"🛑 Disarm System", samples:"Saved owner face samples", ready:"Camera ready, capture at least 1 owner face!", captured:"✅ Owner face sample added!", noFace:"❌ No face detected, look at the camera and try again", needSample:"Capture at least 1 owner face first!", needHook:"Enter the Discord Webhook first!", stranger:"🚨 STRANGER DETECTED! Sending...", motion:"🚨 ANOMALY DETECTED! Sending photo...", ownerMoving:"✅ Owner seen recently, ignored", sent:"🚨 Snapshot sent to Discord!", netErr:"❌ Network error: ", online:"ESP32: Online", offline:"ESP32: Offline / not connected", on:"(ARMED)", off:"(DISARMED)", key:"Room key (must match ESP32 code)", hook:"Discord Webhook", save:"Save & connect", flip:"🔄 Flip camera", ai_loading:"AI: Loading face model...", ai_ready:"AI: Face recognition ready", ai_fail:"AI: Model failed to load, check network", camOn:"Camera guard: ACTIVE (iPhone checks faces)", camOff:"Camera guard: inactive (ESP32 alerts directly)" }
+  zh: { tabMain:"🛡️ 監控", tabSettings:"⚙️ 設定", settingsTitle:"設定", lblLang:"語言", saved:"💾 設定已儲存，正在連線...",
+    heading:"🛡️ 智能防盜監控中心", step1:"步驟 1：請拍攝主人臉部照片（正面、左側、右側各一張）。", step2:"步驟 2：已有樣本，可啟動警戒。", armedDesc:"🚨 警戒中！偵測到陌生人或 ESP32 震動將拍照發送至 Discord。", btnCapture:"📸 拍攝並新增主人臉部", btnArmOn:"🚨 啟動警戒模式", btnArmOff:"🛑 關閉警戒模式", samples:"已保存的主人臉部樣本", ready:"相機就緒，請先拍攝至少 1 張主人臉部！", captured:"✅ 已新增主人臉部樣本！", noFace:"❌ 沒有偵測到臉部，請正對鏡頭再試一次", needSample:"請先拍攝至少 1 張主人臉部！", needHook:"請先到「設定」填入 Discord Webhook！", stranger:"🚨 發現陌生人！正在發送...", motion:"🚨 偵測到異常！正在發送...", ownerMoving:"✅ 主人剛剛出現，已忽略", sent:"🚨 照片已發送至 Discord！", netErr:"❌ 網絡錯誤: ", online:"ESP32：在線", offline:"ESP32：離線 / 未連線", on:"（警戒中）", off:"（已解除）", key:"房間代碼（需與 ESP32 相同）", hook:"Discord Webhook", save:"💾 儲存並連線", flip:"🔄 切換前後鏡頭", ai_loading:"AI：載入臉部模型中...", ai_ready:"AI：臉部辨識已就緒", ai_fail:"AI：模型載入失敗，請檢查網路", camOn:"相機守衛：運作中（由 iPhone 比對臉部）", camOff:"相機守衛：未啟用（ESP32 將直接通知）", aiKey:"Gemini API 金鑰（選填，免費，用於 AI 描述照片）", aiHead:"📝 **AI 描述：**", aiDone:"🤖 AI 已將描述加入 Discord 訊息" },
+  vi: { tabMain:"🛡️ Giám sát", tabSettings:"⚙️ Cài đặt", settingsTitle:"Cài đặt", lblLang:"Ngôn ngữ", saved:"💾 Đã lưu cài đặt, đang kết nối...",
+    heading:"🛡️ Trạm Chống Trộm Thông Minh", step1:"Bước 1: Chụp mặt chủ nhân (nên chụp chính diện, nghiêng trái, nghiêng phải mỗi góc 1 ảnh).", step2:"Bước 2: Đã có ảnh mẫu, có thể bật chế độ chống trộm.", armedDesc:"🚨 ĐANG CANH GÁC! Người lạ hoặc rung lắc từ ESP32 sẽ chụp ảnh gửi Discord.", btnCapture:"📸 Chụp & Thêm Khuôn Mặt Chủ Nhân", btnArmOn:"🚨 Bật Chế Độ Chống Trộm", btnArmOff:"🛑 Tắt Chế Độ Chống Trộm", samples:"Mẫu khuôn mặt chủ nhân đã lưu", ready:"Camera sẵn sàng, hãy chụp ít nhất 1 mẫu khuôn mặt chủ nhân!", captured:"✅ Đã thêm 1 mẫu khuôn mặt!", noFace:"❌ Không thấy khuôn mặt, hãy nhìn thẳng vào camera rồi thử lại", needSample:"Hãy chụp ít nhất 1 mẫu khuôn mặt trước!", needHook:"Hãy vào mục Cài đặt để nhập Discord Webhook!", stranger:"🚨 PHÁT HIỆN NGƯỜI LẠ! Đang gửi cảnh báo...", motion:"🚨 PHÁT HIỆN BẤT THƯỜNG! Đang gửi ảnh...", ownerMoving:"✅ Vừa thấy chủ nhân, bỏ qua cảnh báo", sent:"🚨 Đã gửi ảnh về Discord!", netErr:"❌ Lỗi mạng: ", online:"ESP32: Đang online", offline:"ESP32: Offline / chưa kết nối", on:"(ĐANG BẬT)", off:"(ĐÃ TẮT)", key:"Mã phòng (phải giống trong code ESP32)", hook:"Discord Webhook", save:"💾 Lưu & kết nối", flip:"🔄 Đổi camera trước/sau", ai_loading:"AI: Đang tải mô hình nhận diện khuôn mặt...", ai_ready:"AI: Nhận diện khuôn mặt đã sẵn sàng", ai_fail:"AI: Tải mô hình thất bại, kiểm tra mạng", camOn:"Camera canh gác: ĐANG HOẠT ĐỘNG (iPhone đối chiếu khuôn mặt)", camOff:"Camera canh gác: chưa hoạt động (ESP32 sẽ báo trực tiếp)", aiKey:"Gemini API key (tuỳ chọn, miễn phí, để AI mô tả ảnh)", aiHead:"📝 **AI mô tả:**", aiDone:"🤖 AI đã thêm mô tả vào tin nhắn Discord" },
+  en: { tabMain:"🛡️ Monitor", tabSettings:"⚙️ Settings", settingsTitle:"Settings", lblLang:"Language", saved:"💾 Settings saved, connecting...",
+    heading:"🛡️ Smart Anti-Theft Center", step1:"Step 1: Capture the owner's face (front, left and right, one photo each).", step2:"Step 2: Samples ready, you can arm the system.", armedDesc:"🚨 ARMED! Strangers or ESP32 motion will send a photo to Discord.", btnCapture:"📸 Capture Owner Face", btnArmOn:"🚨 Arm System", btnArmOff:"🛑 Disarm System", samples:"Saved owner face samples", ready:"Camera ready, capture at least 1 owner face!", captured:"✅ Owner face sample added!", noFace:"❌ No face detected, look at the camera and try again", needSample:"Capture at least 1 owner face first!", needHook:"Open Settings and enter the Discord Webhook first!", stranger:"🚨 STRANGER DETECTED! Sending...", motion:"🚨 ANOMALY DETECTED! Sending photo...", ownerMoving:"✅ Owner seen recently, ignored", sent:"🚨 Snapshot sent to Discord!", netErr:"❌ Network error: ", online:"ESP32: Online", offline:"ESP32: Offline / not connected", on:"(ARMED)", off:"(DISARMED)", key:"Room key (must match ESP32 code)", hook:"Discord Webhook", save:"💾 Save & connect", flip:"🔄 Flip camera", ai_loading:"AI: Loading face model...", ai_ready:"AI: Face recognition ready", ai_fail:"AI: Model failed to load, check network", camOn:"Camera guard: ACTIVE (iPhone checks faces)", camOff:"Camera guard: inactive (ESP32 alerts directly)", aiKey:"Gemini API key (optional, free, for AI photo description)", aiHead:"📝 **AI description:**", aiDone:"🤖 AI added a description to the Discord message" }
 };
+
+// ---------- Chuyển giữa "Giám sát" và "Cài đặt" ----------
+function showTab(name) {
+  const main = (name === 'main');
+  document.getElementById('paneMain').classList.toggle('hidden', !main);
+  document.getElementById('paneSettings').classList.toggle('hidden', main);
+  document.getElementById('tabBtnMain').classList.toggle('active', main);
+  document.getElementById('tabBtnSettings').classList.toggle('active', !main);
+  document.getElementById('videoBox').classList.toggle('mini', !main);   // camera vẫn chạy, chỉ thu nhỏ
+}
 
 function refresh() {
   const t = L[currentLang];
-  document.getElementById('heading').innerText = t.heading;
+  // thanh tab + cài đặt
+  document.getElementById('tabBtnMain').innerText = t.tabMain;
+  document.getElementById('tabBtnSettings').innerText = t.tabSettings;
+  document.getElementById('settingsTitle').innerText = t.settingsTitle;
+  document.getElementById('lblLang').innerText = t.lblLang;
   document.getElementById('lblKey').innerText = t.key;
   document.getElementById('lblHook').innerText = t.hook;
+  document.getElementById('lblAi').innerText = t.aiKey;
   document.getElementById('btnSave').innerText = t.save;
+  ['zh', 'vi', 'en'].forEach(l =>
+    document.getElementById('lang' + l[0].toUpperCase() + l[1]).classList.toggle('active', l === currentLang));
+  // giao diện chính
+  document.getElementById('heading').innerText = t.heading;
   document.getElementById('btnFlip').innerText = t.flip;
   document.getElementById('btnCapture').innerText = t.btnCapture;
   document.getElementById('samplesLabel').innerText = t.samples + ` (${ownerDescriptors.length}):`;
   btnArm.innerText = isArmed ? t.btnArmOff : t.btnArmOn;
   document.getElementById('instruction').innerText = isArmed ? t.armedDesc : (ownerDescriptors.length ? t.step2 : t.step1);
-  document.getElementById('espState').innerText = espOnline ? (t.online + ' ' + (espArmed ? t.on : t.off)) : t.offline;
+  const esp = espOnline ? (t.online + ' ' + (espArmed ? t.on : t.off)) : t.offline;
+  document.getElementById('espState').innerText = esp;
+  document.getElementById('espState2').innerText = esp;
   document.getElementById('aiState').innerText = t['ai_' + aiMsg];
   document.getElementById('camState').innerText = camActive() ? t.camOn : t.camOff;
 }
@@ -248,19 +315,90 @@ async function watchTick() {
   }
 }
 
+// ---------- AI mô tả ảnh (Google Gemini, gói miễn phí) ----------
+function blobToBase64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1]);
+    r.onerror = rej;
+    r.readAsDataURL(blob);
+  });
+}
+
+async function describeImage(blob) {
+  if (!aiKey) return '';
+  const langName = { vi: 'tiếng Việt', zh: '繁體中文', en: 'English' }[currentLang];
+  const prompt =
+    `Đây là ảnh chụp từ camera an ninh tại nhà. Hãy mô tả ngắn gọn bằng ${langName}, tối đa 2 câu: ` +
+    `có mấy người, họ mặc gì, đang làm gì và đứng ở đâu trong khung hình. ` +
+    `Chỉ mô tả những gì nhìn thấy rõ. Không đoán danh tính, tuổi chính xác hay ý định của họ. ` +
+    `Nếu không thấy người nào thì nói rõ là không thấy người.`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20000);
+  try {
+    const b64 = await blobToBase64(blob);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${AI_MODEL}:generateContent?key=${encodeURIComponent(aiKey)}`;
+    const r = await fetch(url, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [
+          { text: prompt },
+          { inlineData: { mimeType: 'image/jpeg', data: b64 } }
+        ] }],
+        generationConfig: { maxOutputTokens: 300 }
+      })
+    });
+    if (!r.ok) { console.error('Gemini error', r.status); return ''; }   // hết hạn mức miễn phí -> bỏ qua mô tả
+    const d = await r.json();
+    const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
+    return parts.map(p => p.text || '').join('').trim();
+  } catch (e) {
+    console.error('AI describe error', e);
+    return '';
+  } finally { clearTimeout(timer); }
+}
+
 // ---------- Discord ----------
-function takePhotoAndSend(prefix) {
+async function takePhotoAndSend(prefix) {
   if (!webhook) { statusDiv.innerText = L[currentLang].needHook; return; }
-  canvas.width = 320; canvas.height = 240;
-  canvas.getContext('2d').drawImage(video, 0, 0, 320, 240);
-  canvas.toBlob(blob => {
+
+  // giữ đúng tỉ lệ khung hình, tối đa 640 px
+  const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+  const scale = Math.min(1, 640 / Math.max(vw, vh));
+  canvas.width = Math.round(vw * scale);
+  canvas.height = Math.round(vh * scale);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.8));
+  if (!blob) return;
+
+  const baseText = prefix + new Date().toLocaleTimeString() + '!';
+  try {
+    // 1) Gửi ảnh ngay lập tức để cảnh báo không bị chậm
     const fd = new FormData();
     fd.append('file', blob, 'security_snapshot.jpg');
-    fd.append('payload_json', JSON.stringify({ content: prefix + new Date().toLocaleTimeString() + '!' }));
-    fetch(webhook, { method: 'POST', body: fd })
-      .then(r => { if (r.ok) statusDiv.innerText = L[currentLang].sent; })
-      .catch(e => { statusDiv.innerText = L[currentLang].netErr + e; });
-  }, 'image/jpeg');
+    fd.append('payload_json', JSON.stringify({ content: baseText }));
+    const res = await fetch(webhook + '?wait=true', { method: 'POST', body: fd });
+    if (!res.ok) { statusDiv.innerText = L[currentLang].netErr + res.status; return; }
+    statusDiv.innerText = L[currentLang].sent;
+
+    // 2) Nếu có API key: nhờ AI mô tả rồi sửa lại tin nhắn Discord vừa gửi
+    if (aiKey) {
+      const msg = await res.json();
+      const desc = await describeImage(blob);
+      if (desc && msg && msg.id) {
+        await fetch(`${webhook}/messages/${msg.id}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ content: baseText + '\n' + L[currentLang].aiHead + ' ' + desc })
+        });
+        statusDiv.innerText = L[currentLang].aiDone;
+      }
+    }
+  } catch (e) {
+    statusDiv.innerText = L[currentLang].netErr + e;
+  }
 }
 
 // ---------- MQTT ----------
@@ -307,8 +445,15 @@ function connectMqtt() {
 function saveSettings() {
   roomKey = document.getElementById('roomKey').value.trim();
   webhook = document.getElementById('webhook').value.trim();
-  try { localStorage.setItem('roomKey', roomKey); localStorage.setItem('webhook', webhook); } catch (e) {}
+  aiKey = document.getElementById('aiKey').value.trim();
+  try {
+    localStorage.setItem('roomKey', roomKey);
+    localStorage.setItem('webhook', webhook);
+    localStorage.setItem('aiKey', aiKey);
+  } catch (e) {}
   connectMqtt();
+  statusDiv.innerText = L[currentLang].saved;
+  showTab('main');                              // lưu xong quay về màn hình giám sát
 }
 
 startVideo();
@@ -316,6 +461,7 @@ refresh();
 statusDiv.innerText = L[currentLang].ready;
 loadModels();
 connectMqtt();
+if (!roomKey || !webhook) showTab('settings');  // lần đầu chưa có cài đặt -> mở sẵn mục Cài đặt
 </script>
 </body>
 </html>
