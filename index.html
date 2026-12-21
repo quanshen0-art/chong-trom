@@ -108,7 +108,12 @@ const MQTT_URL = "wss://broker.hivemq.com:8884/mqtt";
 const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/";
 const AI_MODEL = "gemini-3.5-flash-lite"; // mô hình AI mô tả ảnh (gói miễn phí của Google Gemini)
 const FACE_THRESHOLD = 0.55;  // nhỏ hơn = khắt khe hơn (0.45 ~ 0.6). Hay báo nhầm chủ -> tăng lên
-const GRACE_MS = 45000;       // sau khi thấy mặt chủ nhân, bỏ qua cảnh báo trong 45 giây
+const FAST_MODE = true;       // true: nhận diện nhanh hơn (mô hình nhẹ, ảnh nhỏ). false: chính xác hơn nhưng chậm hơn
+const DETECT_SIZE = FAST_MODE ? 320 : 416;  // kích thước ảnh đưa vào AI: 224 nhanh nhất, 416 chính xác nhất
+const SCAN_DELAY_MS = 150;    // nghỉ giữa 2 lần quét (tăng lên nếu iPhone nóng hoặc hao pin)
+const STRANGER_FRAMES = 2;    // số lần quét liên tiếp thấy mặt lạ mới báo (1 = báo ngay lập tức)
+const COOLDOWN_MS = 15000;    // khoảng nghỉ giữa 2 lần gửi ảnh cảnh báo mặt lạ
+const GRACE_MS = 0;           // 0 = KHÔNG nhớ chủ nhân, chỉ xét khung hình hiện tại. Muốn nhớ: ví dụ 10000 (10 giây)
 
 const video = document.getElementById('webcam');
 const canvas = document.getElementById('canvas');
@@ -118,11 +123,12 @@ const btnArm = document.getElementById('btnArm');
 
 let ownerDescriptors = [];
 let isArmed = false, espArmed = false, espOnline = false;
-let lastSentTime = 0, watchInterval = null, currentLang = 'vi';
+let lastSentTime = 0, currentLang = 'vi';
 let facing = 'user', stream = null, wakeLock = null;
 let client = null, T = {};
 let roomKey = '', webhook = '', aiKey = '';
 let modelsReady = false, scanning = false, ownerLastSeen = 0, aiMsg = 'loading';
+let lastScan = null, strangerStreak = 0, watching = false;
 
 try {
   roomKey = localStorage.getItem('roomKey') || '';
@@ -195,9 +201,14 @@ setInterval(updateCamPresence, 5000);
 // ---------- AI nhận diện khuôn mặt ----------
 async function loadModels() {
   try {
+    if (faceapi.tf) {                                   // bật chế độ chạy nhanh bằng GPU (WebGL)
+      try { faceapi.tf.enableProdMode(); await faceapi.tf.setBackend('webgl'); await faceapi.tf.ready(); }
+      catch (e) { console.warn('backend', e); }
+    }
     await Promise.all([
       faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      FAST_MODE ? faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL)
+                : faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
     ]);
     modelsReady = true; aiMsg = 'ready';
@@ -205,14 +216,14 @@ async function loadModels() {
   refresh();
   updateCamPresence();
 }
-const detOpts = () => new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 });
+const detOpts = () => new faceapi.TinyFaceDetectorOptions({ inputSize: DETECT_SIZE, scoreThreshold: 0.4 });
 
 // Quét 1 khung hình: thấy mặt chủ nhân? thấy mặt lạ?
 async function scanFrame() {
   if (!modelsReady || scanning || !video.videoWidth) return null;
   scanning = true;
   try {
-    const res = await faceapi.detectAllFaces(video, detOpts()).withFaceLandmarks().withFaceDescriptors();
+    const res = await faceapi.detectAllFaces(video, detOpts()).withFaceLandmarks(FAST_MODE).withFaceDescriptors();
     let owner = false, stranger = false;
     for (const r of res) {
       const best = ownerDescriptors.length
@@ -221,19 +232,20 @@ async function scanFrame() {
       if (best <= FACE_THRESHOLD) owner = true; else stranger = true;
     }
     if (owner) ownerLastSeen = Date.now();
-    return { faces: res.length, owner, stranger };
+    lastScan = { t: Date.now(), faces: res.length, owner, stranger };
+    return lastScan;
   } catch (e) { return null; }
   finally { scanning = false; }
 }
 async function scanNow() {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     const r = await scanFrame();
     if (r) return r;
-    await sleep(300);
+    await sleep(100);
   }
   return null;
 }
-const ownerRecent = () => Date.now() - ownerLastSeen < GRACE_MS;
+const ownerRecent = () => GRACE_MS > 0 && Date.now() - ownerLastSeen < GRACE_MS;
 
 // ---------- Camera ----------
 async function startVideo() {
@@ -259,7 +271,7 @@ async function captureOwnerSample() {
   for (let i = 0; i < 6 && !result; i++) {
     if (scanning) { await sleep(300); continue; }
     scanning = true;
-    try { result = await faceapi.detectSingleFace(video, detOpts()).withFaceLandmarks().withFaceDescriptor(); }
+    try { result = await faceapi.detectSingleFace(video, detOpts()).withFaceLandmarks(FAST_MODE).withFaceDescriptor(); }
     catch (e) {}
     finally { scanning = false; }
   }
@@ -286,11 +298,10 @@ function setArmedState(s) {
   if (s && ownerDescriptors.length === 0) return;
   if (isArmed === s) return;
   isArmed = s;
-  clearInterval(watchInterval);
   if (isArmed) {
     btnArm.className = 'main-btn btn-danger';
     statusDiv.innerText = L[currentLang].armedDesc;
-    watchInterval = setInterval(watchTick, 1000);
+    if (!watching) watchLoop();                 // quét liên tục, không chờ đủ 1 giây
   } else {
     btnArm.className = 'main-btn btn-success';
     statusDiv.innerText = L[currentLang].ready;
@@ -303,12 +314,23 @@ function toggleSystem() {
   else setArmedState(!isArmed);
 }
 
-// Mỗi giây: thấy mặt lạ mà chủ nhân chưa xuất hiện gần đây -> chụp gửi
+// Quét liên tục khi đang canh gác (mỗi lượt chạy xong là quét tiếp, chỉ nghỉ SCAN_DELAY_MS)
+async function watchLoop() {
+  watching = true;
+  while (isArmed) {
+    await watchTick();
+    await sleep(SCAN_DELAY_MS);
+  }
+  watching = false;
+}
+
+// Chỉ xét khung hình hiện tại: thấy mặt lạ đủ STRANGER_FRAMES lần liên tiếp -> chụp gửi
 async function watchTick() {
-  if (!isArmed) return;
   const r = await scanFrame();
   if (!r) return;
-  if (r.stranger && !ownerRecent() && Date.now() - lastSentTime > 15000) {
+  strangerStreak = r.stranger ? strangerStreak + 1 : 0;
+  if (strangerStreak >= STRANGER_FRAMES && !ownerRecent() && Date.now() - lastSentTime > COOLDOWN_MS) {
+    strangerStreak = 0;
     lastSentTime = Date.now();
     statusDiv.innerText = L[currentLang].stranger;
     takePhotoAndSend("🚨 **CẢNH BÁO CHỐNG TRỘM:** Phát hiện khuôn mặt lạ lúc ");
@@ -425,8 +447,10 @@ function connectMqtt() {
     } else if (topic === T.event && (m === 'motion' || m === 'near')) {
       try {
         if (!espArmed) return;
-        await scanNow();                       // quét thêm 1 lần ngay lúc có sự kiện
-        if (ownerRecent()) {
+        // dùng luôn kết quả quét vừa xong (nếu còn mới) để phản ứng gần như tức thì
+        const r = (lastScan && Date.now() - lastScan.t < 1000) ? lastScan : await scanNow();
+        const ownerOnly = r && r.owner && !r.stranger;   // chỉ thấy chủ nhân trong khung hình lúc này
+        if (ownerOnly || ownerRecent()) {
           statusDiv.innerText = L[currentLang].ownerMoving;
         } else if (Date.now() - lastSentTime > 8000) {
           lastSentTime = Date.now();
