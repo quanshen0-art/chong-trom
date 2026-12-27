@@ -114,6 +114,10 @@ const SCAN_DELAY_MS = 150;    // nghỉ giữa 2 lần quét (tăng lên nếu i
 const STRANGER_FRAMES = 2;    // số lần quét liên tiếp thấy mặt lạ mới báo (1 = báo ngay lập tức)
 const COOLDOWN_MS = 15000;    // khoảng nghỉ giữa 2 lần gửi ảnh cảnh báo mặt lạ
 const GRACE_MS = 0;           // 0 = KHÔNG nhớ chủ nhân, chỉ xét khung hình hiện tại. Muốn nhớ: ví dụ 10000 (10 giây)
+const ADAPTIVE_SCAN = true;   // true: chỉ chạy AI khi thấy chuyển động (tiết kiệm GPU/pin). false: quét liên tục như trước
+const IDLE_CHECK_MS = 250;    // khi yên tĩnh: cứ 0,25 giây chỉ so sánh ảnh nhỏ xíu (rất nhẹ), chưa chạy AI
+const ACTIVE_HOLD_MS = 6000;  // thấy chuyển động -> chạy AI liên tục thêm 6 giây
+const MOTION_THRESHOLD = 4;   // độ nhạy chuyển động (số nhỏ = nhạy hơn, nếu hay "giật mình" vì nhiễu thì tăng lên)
 
 const video = document.getElementById('webcam');
 const canvas = document.getElementById('canvas');
@@ -125,7 +129,7 @@ let ownerDescriptors = [];
 let isArmed = false, espArmed = false, espOnline = false;
 let lastSentTime = 0, currentLang = 'vi';
 let facing = 'user', stream = null, wakeLock = null;
-let client = null, T = {};
+let client = null, T = {}, mqttConnected = false;
 let roomKey = '', webhook = '', aiKey = '';
 let modelsReady = false, scanning = false, ownerLastSeen = 0, aiMsg = 'loading';
 let lastScan = null, strangerStreak = 0, watching = false;
@@ -141,11 +145,11 @@ document.getElementById('aiKey').value = aiKey;
 
 const L = {
   zh: { tabMain:"🛡️ 監控", tabSettings:"⚙️ 設定", settingsTitle:"設定", lblLang:"語言", saved:"💾 設定已儲存，正在連線...",
-    heading:"🛡️ 智能防盜監控中心", step1:"步驟 1：請拍攝主人臉部照片（正面、左側、右側各一張）。", step2:"步驟 2：已有樣本，可啟動警戒。", armedDesc:"🚨 警戒中！偵測到陌生人或 ESP32 震動將拍照發送至 Discord。", btnCapture:"📸 拍攝並新增主人臉部", btnArmOn:"🚨 啟動警戒模式", btnArmOff:"🛑 關閉警戒模式", samples:"已保存的主人臉部樣本", ready:"相機就緒，請先拍攝至少 1 張主人臉部！", captured:"✅ 已新增主人臉部樣本！", noFace:"❌ 沒有偵測到臉部，請正對鏡頭再試一次", needSample:"請先拍攝至少 1 張主人臉部！", needHook:"請先到「設定」填入 Discord Webhook！", stranger:"🚨 發現陌生人！正在發送...", motion:"🚨 偵測到異常！正在發送...", ownerMoving:"✅ 主人剛剛出現，已忽略", sent:"🚨 照片已發送至 Discord！", netErr:"❌ 網絡錯誤: ", online:"ESP32：在線", offline:"ESP32：離線 / 未連線", on:"（警戒中）", off:"（已解除）", key:"房間代碼（需與 ESP32 相同）", hook:"Discord Webhook", save:"💾 儲存並連線", flip:"🔄 切換前後鏡頭", ai_loading:"AI：載入臉部模型中...", ai_ready:"AI：臉部辨識已就緒", ai_fail:"AI：模型載入失敗，請檢查網路", camOn:"相機守衛：運作中（由 iPhone 比對臉部）", camOff:"相機守衛：未啟用（ESP32 將直接通知）", aiKey:"Gemini API 金鑰（選填，免費，用於 AI 描述照片）", aiHead:"📝 **AI 描述：**", aiDone:"🤖 AI 已將描述加入 Discord 訊息" },
+    heading:"🛡️ 智能防盜監控中心", step1:"步驟 1：請拍攝主人臉部照片（正面、左側、右側各一張）。", step2:"步驟 2：已有樣本，可啟動警戒。", armedDesc:"🚨 警戒中！偵測到陌生人或 ESP32 震動將拍照發送至 Discord。", btnCapture:"📸 拍攝並新增主人臉部", btnArmOn:"🚨 啟動警戒模式", btnArmOff:"🛑 關閉警戒模式", samples:"已保存的主人臉部樣本", ready:"相機就緒，請先拍攝至少 1 張主人臉部！", captured:"✅ 已新增主人臉部樣本！", noFace:"❌ 沒有偵測到臉部，請正對鏡頭再試一次", needSample:"請先拍攝至少 1 張主人臉部！", needHook:"請先到「設定」填入 Discord Webhook！", stranger:"🚨 發現陌生人！正在發送...", motion:"🚨 偵測到異常！正在發送...", ownerMoving:"✅ 主人剛剛出現，已忽略", sent:"🚨 照片已發送至 Discord！", netErr:"❌ 網絡錯誤: ", online:"ESP32：在線", offline:"ESP32：離線 / 未連線", on:"（警戒中）", off:"（已解除）", key:"房間代碼（需與 ESP32 相同）", hook:"Discord Webhook", save:"💾 儲存並連線", flip:"🔄 切換前後鏡頭", ai_loading:"AI：載入臉部模型中...", ai_ready:"AI：臉部辨識已就緒", ai_fail:"AI：模型載入失敗，請檢查網路", camOn:"相機守衛：運作中（由 iPhone 比對臉部）", camOff:"相機守衛：未啟用（ESP32 將直接通知）", aiKey:"Gemini API 金鑰（選填，免費，用於 AI 描述照片）", aiHead:"📝 **AI 描述：**", aiDone:"🤖 AI 已將描述加入 Discord 訊息", noKey:"尚未輸入房間代碼（請到「設定」填寫）", mqttOff:"MQTT：尚未連上伺服器（請檢查手機網路）", waitEsp:"MQTT 已連線，但收不到 ESP32（請確認房間代碼與 ESP32 相同、ESP32 已開機並連上 Wi-Fi）" },
   vi: { tabMain:"🛡️ Giám sát", tabSettings:"⚙️ Cài đặt", settingsTitle:"Cài đặt", lblLang:"Ngôn ngữ", saved:"💾 Đã lưu cài đặt, đang kết nối...",
-    heading:"🛡️ Trạm Chống Trộm Thông Minh", step1:"Bước 1: Chụp mặt chủ nhân (nên chụp chính diện, nghiêng trái, nghiêng phải mỗi góc 1 ảnh).", step2:"Bước 2: Đã có ảnh mẫu, có thể bật chế độ chống trộm.", armedDesc:"🚨 ĐANG CANH GÁC! Người lạ hoặc rung lắc từ ESP32 sẽ chụp ảnh gửi Discord.", btnCapture:"📸 Chụp & Thêm Khuôn Mặt Chủ Nhân", btnArmOn:"🚨 Bật Chế Độ Chống Trộm", btnArmOff:"🛑 Tắt Chế Độ Chống Trộm", samples:"Mẫu khuôn mặt chủ nhân đã lưu", ready:"Camera sẵn sàng, hãy chụp ít nhất 1 mẫu khuôn mặt chủ nhân!", captured:"✅ Đã thêm 1 mẫu khuôn mặt!", noFace:"❌ Không thấy khuôn mặt, hãy nhìn thẳng vào camera rồi thử lại", needSample:"Hãy chụp ít nhất 1 mẫu khuôn mặt trước!", needHook:"Hãy vào mục Cài đặt để nhập Discord Webhook!", stranger:"🚨 PHÁT HIỆN NGƯỜI LẠ! Đang gửi cảnh báo...", motion:"🚨 PHÁT HIỆN BẤT THƯỜNG! Đang gửi ảnh...", ownerMoving:"✅ Vừa thấy chủ nhân, bỏ qua cảnh báo", sent:"🚨 Đã gửi ảnh về Discord!", netErr:"❌ Lỗi mạng: ", online:"ESP32: Đang online", offline:"ESP32: Offline / chưa kết nối", on:"(ĐANG BẬT)", off:"(ĐÃ TẮT)", key:"Mã phòng (phải giống trong code ESP32)", hook:"Discord Webhook", save:"💾 Lưu & kết nối", flip:"🔄 Đổi camera trước/sau", ai_loading:"AI: Đang tải mô hình nhận diện khuôn mặt...", ai_ready:"AI: Nhận diện khuôn mặt đã sẵn sàng", ai_fail:"AI: Tải mô hình thất bại, kiểm tra mạng", camOn:"Camera canh gác: ĐANG HOẠT ĐỘNG (iPhone đối chiếu khuôn mặt)", camOff:"Camera canh gác: chưa hoạt động (ESP32 sẽ báo trực tiếp)", aiKey:"Gemini API key (tuỳ chọn, miễn phí, để AI mô tả ảnh)", aiHead:"📝 **AI mô tả:**", aiDone:"🤖 AI đã thêm mô tả vào tin nhắn Discord" },
+    heading:"🛡️ Trạm Chống Trộm Thông Minh", step1:"Bước 1: Chụp mặt chủ nhân (nên chụp chính diện, nghiêng trái, nghiêng phải mỗi góc 1 ảnh).", step2:"Bước 2: Đã có ảnh mẫu, có thể bật chế độ chống trộm.", armedDesc:"🚨 ĐANG CANH GÁC! Người lạ hoặc rung lắc từ ESP32 sẽ chụp ảnh gửi Discord.", btnCapture:"📸 Chụp & Thêm Khuôn Mặt Chủ Nhân", btnArmOn:"🚨 Bật Chế Độ Chống Trộm", btnArmOff:"🛑 Tắt Chế Độ Chống Trộm", samples:"Mẫu khuôn mặt chủ nhân đã lưu", ready:"Camera sẵn sàng, hãy chụp ít nhất 1 mẫu khuôn mặt chủ nhân!", captured:"✅ Đã thêm 1 mẫu khuôn mặt!", noFace:"❌ Không thấy khuôn mặt, hãy nhìn thẳng vào camera rồi thử lại", needSample:"Hãy chụp ít nhất 1 mẫu khuôn mặt trước!", needHook:"Hãy vào mục Cài đặt để nhập Discord Webhook!", stranger:"🚨 PHÁT HIỆN NGƯỜI LẠ! Đang gửi cảnh báo...", motion:"🚨 PHÁT HIỆN BẤT THƯỜNG! Đang gửi ảnh...", ownerMoving:"✅ Vừa thấy chủ nhân, bỏ qua cảnh báo", sent:"🚨 Đã gửi ảnh về Discord!", netErr:"❌ Lỗi mạng: ", online:"ESP32: Đang online", offline:"ESP32: Offline / chưa kết nối", on:"(ĐANG BẬT)", off:"(ĐÃ TẮT)", key:"Mã phòng (phải giống trong code ESP32)", hook:"Discord Webhook", save:"💾 Lưu & kết nối", flip:"🔄 Đổi camera trước/sau", ai_loading:"AI: Đang tải mô hình nhận diện khuôn mặt...", ai_ready:"AI: Nhận diện khuôn mặt đã sẵn sàng", ai_fail:"AI: Tải mô hình thất bại, kiểm tra mạng", camOn:"Camera canh gác: ĐANG HOẠT ĐỘNG (iPhone đối chiếu khuôn mặt)", camOff:"Camera canh gác: chưa hoạt động (ESP32 sẽ báo trực tiếp)", aiKey:"Gemini API key (tuỳ chọn, miễn phí, để AI mô tả ảnh)", aiHead:"📝 **AI mô tả:**", aiDone:"🤖 AI đã thêm mô tả vào tin nhắn Discord", noKey:"Chưa nhập mã phòng (vào Cài đặt để nhập)", mqttOff:"MQTT: chưa nối được tới máy chủ (kiểm tra mạng của điện thoại)", waitEsp:"MQTT đã nối, nhưng chưa thấy ESP32 (kiểm tra mã phòng giống hệt trong code, ESP32 đã bật và nối Wi-Fi)" },
   en: { tabMain:"🛡️ Monitor", tabSettings:"⚙️ Settings", settingsTitle:"Settings", lblLang:"Language", saved:"💾 Settings saved, connecting...",
-    heading:"🛡️ Smart Anti-Theft Center", step1:"Step 1: Capture the owner's face (front, left and right, one photo each).", step2:"Step 2: Samples ready, you can arm the system.", armedDesc:"🚨 ARMED! Strangers or ESP32 motion will send a photo to Discord.", btnCapture:"📸 Capture Owner Face", btnArmOn:"🚨 Arm System", btnArmOff:"🛑 Disarm System", samples:"Saved owner face samples", ready:"Camera ready, capture at least 1 owner face!", captured:"✅ Owner face sample added!", noFace:"❌ No face detected, look at the camera and try again", needSample:"Capture at least 1 owner face first!", needHook:"Open Settings and enter the Discord Webhook first!", stranger:"🚨 STRANGER DETECTED! Sending...", motion:"🚨 ANOMALY DETECTED! Sending photo...", ownerMoving:"✅ Owner seen recently, ignored", sent:"🚨 Snapshot sent to Discord!", netErr:"❌ Network error: ", online:"ESP32: Online", offline:"ESP32: Offline / not connected", on:"(ARMED)", off:"(DISARMED)", key:"Room key (must match ESP32 code)", hook:"Discord Webhook", save:"💾 Save & connect", flip:"🔄 Flip camera", ai_loading:"AI: Loading face model...", ai_ready:"AI: Face recognition ready", ai_fail:"AI: Model failed to load, check network", camOn:"Camera guard: ACTIVE (iPhone checks faces)", camOff:"Camera guard: inactive (ESP32 alerts directly)", aiKey:"Gemini API key (optional, free, for AI photo description)", aiHead:"📝 **AI description:**", aiDone:"🤖 AI added a description to the Discord message" }
+    heading:"🛡️ Smart Anti-Theft Center", step1:"Step 1: Capture the owner's face (front, left and right, one photo each).", step2:"Step 2: Samples ready, you can arm the system.", armedDesc:"🚨 ARMED! Strangers or ESP32 motion will send a photo to Discord.", btnCapture:"📸 Capture Owner Face", btnArmOn:"🚨 Arm System", btnArmOff:"🛑 Disarm System", samples:"Saved owner face samples", ready:"Camera ready, capture at least 1 owner face!", captured:"✅ Owner face sample added!", noFace:"❌ No face detected, look at the camera and try again", needSample:"Capture at least 1 owner face first!", needHook:"Open Settings and enter the Discord Webhook first!", stranger:"🚨 STRANGER DETECTED! Sending...", motion:"🚨 ANOMALY DETECTED! Sending photo...", ownerMoving:"✅ Owner seen recently, ignored", sent:"🚨 Snapshot sent to Discord!", netErr:"❌ Network error: ", online:"ESP32: Online", offline:"ESP32: Offline / not connected", on:"(ARMED)", off:"(DISARMED)", key:"Room key (must match ESP32 code)", hook:"Discord Webhook", save:"💾 Save & connect", flip:"🔄 Flip camera", ai_loading:"AI: Loading face model...", ai_ready:"AI: Face recognition ready", ai_fail:"AI: Model failed to load, check network", camOn:"Camera guard: ACTIVE (iPhone checks faces)", camOff:"Camera guard: inactive (ESP32 alerts directly)", aiKey:"Gemini API key (optional, free, for AI photo description)", aiHead:"📝 **AI description:**", aiDone:"🤖 AI added a description to the Discord message", noKey:"No room key yet (enter it in Settings)", mqttOff:"MQTT: cannot reach the server (check your phone network)", waitEsp:"MQTT connected, but no ESP32 seen (check the room key matches the code exactly, ESP32 powered and on Wi-Fi)" }
 };
 
 // ---------- Chuyển giữa "Giám sát" và "Cài đặt" ----------
@@ -178,7 +182,10 @@ function refresh() {
   document.getElementById('samplesLabel').innerText = t.samples + ` (${ownerDescriptors.length}):`;
   btnArm.innerText = isArmed ? t.btnArmOff : t.btnArmOn;
   document.getElementById('instruction').innerText = isArmed ? t.armedDesc : (ownerDescriptors.length ? t.step2 : t.step1);
-  const esp = espOnline ? (t.online + ' ' + (espArmed ? t.on : t.off)) : t.offline;
+  const esp = !roomKey ? t.noKey
+            : !mqttConnected ? t.mqttOff
+            : !espOnline ? t.waitEsp
+            : (t.online + ' ' + (espArmed ? t.on : t.off));
   document.getElementById('espState').innerText = esp;
   document.getElementById('espState2').innerText = esp;
   document.getElementById('aiState').innerText = t['ai_' + aiMsg];
@@ -314,12 +321,43 @@ function toggleSystem() {
   else setArmedState(!isArmed);
 }
 
-// Quét liên tục khi đang canh gác (mỗi lượt chạy xong là quét tiếp, chỉ nghỉ SCAN_DELAY_MS)
+// Phát hiện chuyển động bằng ảnh 64x48 (gần như không tốn GPU)
+const mCanvas = document.createElement('canvas');
+mCanvas.width = 64; mCanvas.height = 48;
+const mCtx = mCanvas.getContext('2d', { willReadFrequently: true });
+let prevFrame = null, activeUntil = 0;
+function motionDetected() {
+  if (!video.videoWidth) return false;
+  mCtx.drawImage(video, 0, 0, 64, 48);
+  const cur = mCtx.getImageData(0, 0, 64, 48).data;
+  let moved = false;
+  if (prevFrame) {
+    let diff = 0;
+    for (let i = 0; i < cur.length; i += 4) {
+      diff += Math.abs(cur[i] - prevFrame[i]) + Math.abs(cur[i + 1] - prevFrame[i + 1]) + Math.abs(cur[i + 2] - prevFrame[i + 2]);
+    }
+    moved = diff / (64 * 48 * 3) > MOTION_THRESHOLD;
+  }
+  prevFrame = cur;
+  return moved;
+}
+
+// Khi canh gác: yên tĩnh thì chỉ kiểm tra chuyển động, có chuyển động mới quét AI liên tục
 async function watchLoop() {
   watching = true;
   while (isArmed) {
-    await watchTick();
-    await sleep(SCAN_DELAY_MS);
+    if (!ADAPTIVE_SCAN) {                       // chế độ cũ: quét liên tục
+      await watchTick();
+      await sleep(SCAN_DELAY_MS);
+      continue;
+    }
+    if (motionDetected()) activeUntil = Date.now() + ACTIVE_HOLD_MS;
+    if (Date.now() < activeUntil || strangerStreak > 0) {
+      await watchTick();
+      await sleep(SCAN_DELAY_MS);
+    } else {
+      await sleep(IDLE_CHECK_MS);
+    }
   }
   watching = false;
 }
@@ -426,7 +464,7 @@ async function takePhotoAndSend(prefix) {
 // ---------- MQTT ----------
 function connectMqtt() {
   if (client) { try { client.end(true); } catch (e) {} client = null; }
-  espOnline = false; refresh();
+  espOnline = false; mqttConnected = false; refresh();
   if (!roomKey) return;
   const base = 'antitheft/' + roomKey;
   T = { state: base + '/state', event: base + '/event', cmd: base + '/cmd', online: base + '/online', cam: base + '/cam', ack: base + '/ack' };
@@ -436,8 +474,8 @@ function connectMqtt() {
     reconnectPeriod: 3000, keepalive: 30,
     will: { topic: T.cam, payload: '0', retain: true, qos: 0 }   // đóng trang/mất mạng -> tự báo "camera tắt"
   });
-  client.on('connect', () => { client.subscribe([T.state, T.event, T.online]); updateCamPresence(); });
-  client.on('close', () => { espOnline = false; refresh(); });
+  client.on('connect', () => { mqttConnected = true; client.subscribe([T.state, T.event, T.online]); updateCamPresence(); });
+  client.on('close', () => { mqttConnected = false; espOnline = false; refresh(); });
   client.on('message', async (topic, msg) => {
     const m = msg.toString();
     if (topic === T.online) { espOnline = (m === '1'); refresh(); }
